@@ -1,0 +1,32 @@
+development:
+  clients:
+    default:
+      database: mongo_cable_dummy_dev
+      hosts:
+        - localhost:27017
+      options:
+        server_selection_timeout: 1
+
+test:
+  clients:
+    default: &default
+      database: mongo_cable_dummy_test
+      hosts:
+        - localhost:27017
+      options:
+        server_selection_timeout: 1
+    cable:
+      <<: *default
+      database: mongo_cable_dummy_test_cable
+
+production:
+  clients:
+    default: &default
+      database: mongo_cable_dummy_production
+      hosts:
+        - <%= ENV.fetch("MONGODB_URL", "127.0.0.1:27017") %>
+      options:
+        max_pool_size: <%= ENV.fetch("RAILS_MAX_THREADS") { 3 } %>
+    cable:
+      <<: *default
+      database: mongo_cable_dummy_production_cable

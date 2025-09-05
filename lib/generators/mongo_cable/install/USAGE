@@ -1,0 +1,8 @@
+Description:
+    Installs mongo_cable as the Action Cable adapter
+
+Example:
+    bin/rails generate mongo_cable:install
+
+    This will perform the following:
+        Installs mongo_cable configuration
