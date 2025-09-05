@@ -1,11 +1,14 @@
 development:
   clients:
-    default:
+    default: &default
       database: mongo_cable_dummy_dev
       hosts:
         - localhost:27017
       options:
         server_selection_timeout: 1
+    cable:
+      <<: *default
+      database: mongo_cable_dummy_dev_cable
 
 test:
   clients:
