@@ -4,5 +4,3 @@ source "https://rubygems.org"
 gemspec
 
 gem "puma"
-
-gem "rubocop-rails-omakase", require: false
