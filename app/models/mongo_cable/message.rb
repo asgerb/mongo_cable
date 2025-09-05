@@ -15,7 +15,7 @@ module MongoCable
     index({ channel_hash: 1, _id: 1 })
 
     if MongoCable.autotrim?
-      index({ created_at: 1 }, expire_after_seconds: -> { MongoCable.message_ttl_seconds })
+      index({ created_at: 1 }, expire_after_seconds: MongoCable.message_ttl_seconds)
     end
 
     scope :broadcastable, ->(channels, last_id) {
