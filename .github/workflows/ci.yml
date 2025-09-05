@@ -33,7 +33,7 @@ jobs:
       - name: Install dependencies
         run: bundle install
       - name: Setup db
-        working_directory: test/dummy
+        working-directory: test/dummy
         run: bin/rails db:mongoid:create_indexes
       - name: Run tests
         run: bin/test
