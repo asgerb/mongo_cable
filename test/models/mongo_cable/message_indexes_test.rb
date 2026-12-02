@@ -1,9 +1,6 @@
 require "test_helper"
-require "config_stubs"
 
 class MongoCable::MessageIndexesTest < ActiveSupport::TestCase
-  include ConfigStubs
-
   Message = MongoCable::Message
 
   # Index experiments run in a throwaway database so they never touch the
@@ -140,7 +137,7 @@ class MongoCable::MessageIndexesTest < ActiveSupport::TestCase
   end
 
   test "check_indexes does not raise when the database is unavailable" do
-    Message.stub(:index_problems, -> { raise Mongo::Error::NoServerAvailable.new(Mongo::ServerSelector.primary) }) do
+    with_stubbed(Message, :index_problems, -> { raise Mongo::Error::NoServerAvailable.new(Mongo::ServerSelector.primary) }) do
       assert_nothing_raised { Message.check_indexes }
     end
   end
@@ -150,7 +147,7 @@ class MongoCable::MessageIndexesTest < ActiveSupport::TestCase
     original = Message.instance_variable_get(:@index_check_pending)
     Message.instance_variable_set(:@index_check_pending, Concurrent::AtomicBoolean.new(true))
 
-    Message.stub(:check_indexes, -> { calls.increment }) do
+    with_stubbed(Message, :check_indexes, -> { calls.increment }) do
       threads = 3.times.map { Message.check_indexes_once }.compact
       threads.each(&:join)
     end
@@ -161,6 +158,19 @@ class MongoCable::MessageIndexesTest < ActiveSupport::TestCase
   end
 
   private
+    # Sets the app-wide cable config through the path MongoCable reads it
+    # from, resetting its memo on both sides.
+    def with_cable_config(**config)
+      server_config = ActionCable.server.config
+      original = server_config.cable
+      server_config.cable = { adapter: "mongo_cable" }.merge(config).with_indifferent_access
+      MongoCable.reset_config!
+      yield
+    ensure
+      server_config.cable = original
+      MongoCable.reset_config!
+    end
+
     def in_scratch_database(&block)
       Message.with(database: @database) { block.call }
     end
@@ -171,6 +181,6 @@ class MongoCable::MessageIndexesTest < ActiveSupport::TestCase
     end
 
     def with_logger(logger)
-      Rails.stub(:logger, logger) { yield }
+      with_stubbed(Rails, :logger, logger) { yield }
     end
 end
