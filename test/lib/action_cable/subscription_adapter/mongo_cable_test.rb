@@ -7,7 +7,6 @@ require "pathname"
 class ActionCable::SubscriptionAdapter::MongoCableTest < ActionCable::TestCase
   WAIT_WHEN_EXPECTING_EVENT = 1
   WAIT_WHEN_NOT_EXPECTING_EVENT = 0.2
-  WAIT_FOR_LISTENER_STARTUP = 0.25
 
   setup do
     server = ActionCable::Server::Base.new
@@ -141,7 +140,76 @@ class ActionCable::SubscriptionAdapter::MongoCableTest < ActionCable::TestCase
     end
   end
 
+  # ObjectIds are generated client side: within one second, ids from different
+  # processes sort by their random bytes, not by insertion order.
+  test "delivers a later message whose id sorts lower than one already delivered" do
+    channel = unique_channel
+    now = Time.now
+
+    subscribe_as_queue(channel) do |queue|
+      insert_message(channel, "high", object_id_at(now, random: "ff"))
+      assert_equal "high", next_message_in_queue(queue)
+
+      insert_message(channel, "low", object_id_at(now, random: "00"))
+      assert_equal "low", next_message_in_queue(queue)
+
+      # A host whose clock runs a couple of seconds behind.
+      insert_message(channel, "skewed", object_id_at(now - 2, random: "00"))
+      assert_equal "skewed", next_message_in_queue(queue)
+
+      sleep WAIT_WHEN_NOT_EXPECTING_EVENT
+      assert_empty queue
+    end
+  end
+
+  test "delivers messages inserted after subscribing even if their ids sort lower than older messages" do
+    channel = unique_channel
+    now = Time.now
+
+    insert_message(channel, "old", object_id_at(now, random: "ff"))
+
+    subscribe_as_queue(channel) do |queue|
+      insert_message(channel, "new", object_id_at(now, random: "00"))
+      assert_equal "new", next_message_in_queue(queue)
+    end
+  end
+
+  test "does not deliver old messages whose ids sort higher than the newest message" do
+    channel = unique_channel
+    now = Time.now
+
+    insert_message(channel, "old", object_id_at(now, random: "00"))
+    insert_message(channel, "old future", object_id_at(now + 2, random: "ff"))
+
+    subscribe_as_queue(channel) do |queue|
+      assert_empty queue
+    end
+  end
+
   private
+    def unique_channel
+      "ordering-#{SecureRandom.hex(8)}"
+    end
+
+    # 4-byte timestamp | 5-byte "random" | 3-byte counter, with the random
+    # bytes chosen so ids from the same second sort in a known order.
+    def object_id_at(time, random:)
+      @object_id_counter = (@object_id_counter || 0) + 1
+      BSON::ObjectId.from_string(
+        format("%08x%s%06x", time.to_i, random * 5, @object_id_counter)
+      )
+    end
+
+    def insert_message(channel, payload, id)
+      MongoCable::Message.collection.insert_one(
+        _id: id,
+        channel:,
+        payload:,
+        channel_hash: MongoCable::Message.channel_hash_for(channel),
+        created_at: Time.current
+      )
+    end
+
     def cable_config
       { adapter: "mongo_cable", message_retention: "1.second",
         polling_interval: "0.01.seconds" }
@@ -155,12 +223,6 @@ class ActionCable::SubscriptionAdapter::MongoCableTest < ActionCable::TestCase
       adapter.subscribe(channel, callback, proc { subscribed.set })
       subscribed.wait(WAIT_WHEN_EXPECTING_EVENT)
       assert_predicate subscribed, :set?
-
-      # The first subscribe starts the adapter's listener thread, which only
-      # reads its starting cursor (the newest message id) on its first poll.
-      # A broadcast made before that poll can land below the cursor and be
-      # skipped, so give a freshly started listener time to take its cursor.
-      sleep WAIT_FOR_LISTENER_STARTUP if (@started_adapters ||= Set.new).add?(adapter)
 
       yield queue
 

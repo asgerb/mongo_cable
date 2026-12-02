@@ -18,9 +18,9 @@ module MongoCable
       index({ created_at: 1 }, expire_after_seconds: MongoCable.message_ttl_seconds)
     end
 
-    scope :broadcastable, ->(channels, last_id) {
+    scope :broadcastable, ->(channels, from_id) {
       where(:channel_hash.in => channel_hashes_for(channels))
-        .where(:_id.gt => last_id)
+        .where(:_id.gte => from_id)
         .asc(:_id)
     }
 
