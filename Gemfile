@@ -4,3 +4,6 @@ source "https://rubygems.org"
 gemspec
 
 gem "puma"
+
+# The dummy app in test/dummy loads Active Job; the gem itself does not use it.
+gem "activejob"
