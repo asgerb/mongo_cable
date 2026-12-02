@@ -1,6 +1,5 @@
 require "mongo_cable/version"
 require "mongo_cable/engine" if defined?(Rails)
-require "mongo_cable/railtie" if defined?(Rails)
 require "mongoid"
 
 require "action_cable/subscription_adapter/mongo_cable" if defined?(ActionCable)

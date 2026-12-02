@@ -163,7 +163,7 @@ class MongoCableTest < ActiveSupport::TestCase
 
   test "settings use defaults, without memoizing, when no config is available" do
     with_server_cable(nil) do
-      Rails.stub(:application, nil) do
+      with_stubbed(Rails, :application, nil) do
         MongoCable.reset_config!
 
         assert_equal 86400, MongoCable.message_ttl_seconds

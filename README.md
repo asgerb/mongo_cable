@@ -8,79 +8,82 @@ MongoCable allows you to use MongoDB as the backend for Action Cable instead of 
 
 ## Installation
 
-Add MongoCable to your bundle:
+1. Add MongoCable to your bundle:
 
-```bash
-bundle add mongo_cable
-```
+   ```bash
+   bundle add mongo_cable
+   ```
 
-Run the install task:
+2. Run the install task:
 
-```bash
-bin/rails mongo_cable:install
-```
+   ```bash
+   bin/rails mongo_cable:install
+   ```
 
-Lastly set up the indexes needed for autotrimming:
+   This writes `config/cable.yml`, configuring Mongo Cable as the production cable adapter. **It overwrites any existing `config/cable.yml` without prompting**, so back up or commit your current file first if you have customised it.
 
-```bash
-bin/rails db:mongoid:create_indexes
-```
+3. Add a `cable` client to `config/mongoid.yml`. The generated `config/cable.yml` tells Mongo Cable to store its messages using a Mongoid client named `cable` (`store_in: client: cable`), so that client must exist:
 
-This will configure Mongo Cable as the production cable adapter by overwritting `config/cable.yml`.
+   ```yaml
+   production:
+     clients:
+       default: &default
+         database: myapp_production
+         # Other configuration options here...
+       cable:
+         <<: *default
+         database: myapp_production_cable
+   ```
 
-You will then have to add the configuration for the cable database/client in config/mongoid.yml:
+4. Create the indexes:
 
-```yaml
-production:
-  clients:
-    default: &default
-      database: myapp_production
-      # Other configuration options here...
-    cable:
-      <<: *default
-      database: myapp_production_cable
-```
+   ```bash
+   bin/rails db:mongoid:create_indexes
+   ```
+
+   These indexes back the query each server process runs when polling for new messages, as well as the TTL index used to trim old messages. This step will fail if the `cable` client from step 3 is not configured yet.
 
 ## Single database configuration
 
 Running Mongo Cable in a separate database is recommended, but it's also possible to use a single database for both the app and Action Cable.
 
-1. Remove `store_in` from `config/cable.yml`
-2. `bin/rails db:mongoid:create_indexes`
-
-You won't have multiple databases, so mongoid.yml doesn't need to have default and cable clients.
+1. Add the gem and run the install task as described above.
+2. Remove `store_in` from the production section of `config/cable.yml`. Mongo Cable will then use Mongoid's `default` client.
+3. Skip adding a `cable` client to `config/mongoid.yml`.
+4. Run `bin/rails db:mongoid:create_indexes`.
 
 ## Configuration
 
-All configuration is managed via the `config/cable.yml` file (or `config.action_cable.cable`, which takes precedence). Durations accept `N.unit` (seconds/minutes/hours/days/weeks), `N unit`, or a plain number of seconds. By default, it'll be configured like this:
+All configuration is managed via the `config/cable.yml` file (or `config.action_cable.cable`, which takes precedence). Durations accept `N.unit` (seconds/minutes/hours/days/weeks), `N unit`, or a plain number of seconds. The install task generates the following:
 
 ```yaml
 development:
+  adapter: async
+
+test:
+  adapter: test
+
+production:
   adapter: mongo_cable
   store_in:
     client: cable
   polling_interval: 0.1.seconds
   message_retention: 1.day
-
-test:
-  adapter: mongo_cable
-  polling_interval: 0.1.seconds
-  message_retention: 1.hour
-
-production:
-  adapter: mongo_cable
-  polling_interval: 0.1.seconds
-  message_retention: 1.day
 ```
+
+Only production uses Mongo Cable by default; development uses Action Cable's in-process `async` adapter and test uses the `test` adapter. To use Mongo Cable in another environment, set `adapter: mongo_cable` there and add the matching options.
+
+Durations are written as `<number>.<unit>`, e.g. `0.5.seconds`, `30.minutes` or `1.day`.
 
 The options are:
 
-* `store_in` - Optional storage configuration for the Mongo Cable models. All options [available in Mongoid](https://www.mongodb.com/docs/mongoid/current/configuration/persistence-config/#customize-your-persistence-configuration) can be used.
-* `polling_interval` - sets the frequency of the polling interval. (Defaults to 0.1.seconds)
-* `message_retention` - sets the retention time for messages kept in the database. Used as the cut-off when trimming is performed. (Defaults to 1.day)
-* `autotrim` - sets wether you want Mongo Cable to handle autotrimming messages. (Defaults to true)
-* `silence_polling` - whether to silence Mongoid logs emitted when polling (Defaults to true)
+* `store_in` - Optional storage configuration for the `MongoCable::Message` model, passed to Mongoid's `store_in` (e.g. `client`, `database`, `collection`). See the [Mongoid documentation](https://www.mongodb.com/docs/mongoid/current/configuration/persistence-config/#customize-your-persistence-configuration). If omitted, Mongoid's defaults (the `default` client) are used.
+* `polling_interval` - how long the listener waits between polls for new messages. (Defaults to `0.1.seconds`)
+* `message_retention` - how long messages are kept in the database before being trimmed. (Defaults to `1.day`)
+* `autotrim` - whether Mongo Cable should create the TTL index that trims old messages. If set to `false`, messages are never removed automatically and you are responsible for cleaning up the collection. (Defaults to `true`)
+* `silence_polling` - whether to silence Mongoid log output while polling. (Defaults to `true`)
 
+Each server process running Action Cable has its own listener that queries MongoDB once every `polling_interval`. A shorter interval delivers broadcasts with less latency but increases the query load on your database, roughly in proportion to the number of processes, so consider raising it if you run many processes.
 
 ## Trimming
 
