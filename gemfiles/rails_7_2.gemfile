@@ -1,0 +1,12 @@
+source "https://rubygems.org"
+
+# Oldest supported combination: Rails 7.2 with Mongoid 8.1, the first Mongoid
+# series that allows Active Model 7.2.
+gemspec path: ".."
+
+gem "actioncable", "~> 7.2.0"
+gem "activejob", "~> 7.2.0"
+gem "railties", "~> 7.2.0"
+gem "mongoid", "~> 8.1.0"
+
+gem "puma"
