@@ -23,9 +23,9 @@ module MongoCable
     field :payload, type: String
     field :channel_hash, type: Integer
 
-    scope :broadcastable, ->(channels, last_id) {
+    scope :broadcastable, ->(channels, from_id) {
       where(:channel_hash.in => channel_hashes_for(channels))
-        .where(:_id.gt => last_id)
+        .where(:_id.gte => from_id)
         .asc(:_id)
     }
 
