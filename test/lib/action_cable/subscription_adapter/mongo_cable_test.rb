@@ -9,7 +9,9 @@ class ActionCable::SubscriptionAdapter::MongoCableTest < ActionCable::TestCase
   WAIT_WHEN_NOT_EXPECTING_EVENT = 0.2
 
   setup do
-    server = ActionCable::Server::Base.new
+    # Use a dedicated Configuration: ActionCable::Server::Base.new without
+    # one shares (and would mutate) the global ActionCable.server config.
+    @server = server = ActionCable::Server::Base.new(config: ActionCable::Server::Configuration.new)
     server.config.cable = cable_config.with_indifferent_access
     server.config.logger = Logger.new(StringIO.new).tap do |l|
       l.level = Logger::UNKNOWN
@@ -24,6 +26,12 @@ class ActionCable::SubscriptionAdapter::MongoCableTest < ActionCable::TestCase
   teardown do
     @rx_adapter&.shutdown
     delete_messages
+  end
+
+  test "listener uses the polling interval from the server's cable config" do
+    assert_equal 0.01, @rx_adapter.send(:listener).polling_interval
+    # The app-level config (test/dummy/config/cable.yml) is not used.
+    assert_equal 0.1, MongoCable.polling_interval
   end
 
   test "subscribe_and_unsubscribe" do
@@ -186,6 +194,87 @@ class ActionCable::SubscriptionAdapter::MongoCableTest < ActionCable::TestCase
     end
   end
 
+  test "keeps delivering messages after polling errors" do
+    log = StringIO.new
+    @server.config.logger = Logger.new(log)
+    listener = @rx_adapter.send(:listener)
+
+    subscribe_as_queue(channel) do |queue|
+      failures = fail_polls(listener, times: 3)
+      Timeout.timeout(5) { Thread.pass until failures.value >= 1 }
+
+      @tx_adapter.broadcast(channel, "hello after errors")
+
+      assert_equal "hello after errors", next_message_in_queue(queue)
+      assert_equal 3, failures.value
+    end
+
+    assert listener.send(:thread).alive?
+    assert_equal 3, log.string.scan("Listener failed to poll for messages").size
+    assert_includes log.string, "RuntimeError: injected polling error"
+    assert_includes log.string, "Listener resumed polling after 3 consecutive failures"
+  end
+
+  test "shutdown interrupts the listener while it is backing off after errors" do
+    listener = @rx_adapter.send(:listener)
+    failures = fail_polls(listener, times: Float::INFINITY)
+    listener.singleton_class.prepend(Module.new { def retry_delay(*) = 60 })
+
+    Timeout.timeout(5) { Thread.pass until failures.value >= 1 }
+    sleep 0.1 # let the thread enter its backoff sleep
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    Timeout.timeout(5, nil, "shutdown hung") { @rx_adapter.shutdown }
+
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1
+    assert_not listener.send(:thread).alive?
+  end
+
+  test "polls with a Mongoid logger that does not support silence" do
+    with_mongo_loggers(Logger.new(StringIO.new)) do
+      assert_not_respond_to Mongoid.logger, :silence
+
+      subscribe_as_queue(channel) do |queue|
+        @tx_adapter.broadcast(channel, "hello plain logger")
+
+        assert_equal "hello plain logger", next_message_in_queue(queue)
+      end
+    end
+  end
+
+  test "polls once per iteration with a multi-sink broadcast logger" do
+    sinks = [ ActiveSupport::Logger.new(StringIO.new), ActiveSupport::Logger.new(StringIO.new) ]
+    sinks.each { |sink| sink.level = Logger::DEBUG }
+
+    with_mongo_loggers(ActiveSupport::BroadcastLogger.new(*sinks)) do
+      listener = @rx_adapter.send(:listener)
+      polls_per_iteration = Concurrent::Array.new
+      levels_while_polling = Concurrent::Array.new
+      listener.singleton_class.prepend(Module.new do
+        define_method(:with_polling_volume) do |&block|
+          polls = 0
+          super() do
+            polls += 1
+            levels_while_polling << Mongoid.logger.level
+            block.call
+          end
+        ensure
+          polls_per_iteration << polls
+        end
+      end)
+
+      subscribe_as_queue(channel) do |queue|
+        @tx_adapter.broadcast(channel, "hello broadcast logger")
+
+        assert_equal "hello broadcast logger", next_message_in_queue(queue)
+      end
+
+      assert_not_empty polls_per_iteration
+      assert_equal [ 1 ], polls_per_iteration.uniq
+      assert_equal [ Logger::ERROR ], levels_while_polling.uniq
+    end
+  end
+
   private
     def unique_channel
       "ordering-#{SecureRandom.hex(8)}"
@@ -208,6 +297,39 @@ class ActionCable::SubscriptionAdapter::MongoCableTest < ActionCable::TestCase
         channel_hash: MongoCable::Message.channel_hash_for(channel),
         created_at: Time.current
       )
+    end
+
+    # A channel name unique to this test, so concurrent broadcasts to shared
+    # names like "channel" can't leak into its queue.
+    def channel
+      @channel ||= "channel-#{SecureRandom.hex(8)}"
+    end
+
+    # Makes the next +times+ polls of +listener+ raise. Returns a counter of
+    # the errors raised so far.
+    def fail_polls(listener, times:)
+      raised = Concurrent::AtomicFixnum.new
+
+      listener.singleton_class.prepend(Module.new do
+        define_method(:broadcast_messages) do
+          if raised.value < times
+            raised.increment
+            raise "injected polling error"
+          end
+          super()
+        end
+      end)
+
+      raised
+    end
+
+    def with_mongo_loggers(logger)
+      old_mongoid_logger, old_mongo_logger = Mongoid.logger, Mongo::Logger.logger
+      Mongoid.logger = Mongo::Logger.logger = logger
+      yield
+    ensure
+      Mongoid.logger = old_mongoid_logger
+      Mongo::Logger.logger = old_mongo_logger
     end
 
     def cable_config
