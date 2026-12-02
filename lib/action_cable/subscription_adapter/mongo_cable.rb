@@ -30,6 +30,7 @@ module ActionCable
       private
         def listener
           @listener || @server.mutex.synchronize do
+            ::MongoCable::Message.check_indexes_once
             @listener ||= Listener.new(@server.event_loop)
           end
         end
