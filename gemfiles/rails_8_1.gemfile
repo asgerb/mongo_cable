@@ -1,0 +1,12 @@
+source "https://rubygems.org"
+
+# Newest combination: Rails 8.1 with the latest Mongoid 9.x (Mongoid allows
+# Active Model 8.1 from 9.0.9).
+gemspec path: ".."
+
+gem "actioncable", "~> 8.1.0"
+gem "activejob", "~> 8.1.0"
+gem "railties", "~> 8.1.0"
+gem "mongoid", ">= 9.0.9", "< 10"
+
+gem "puma"
