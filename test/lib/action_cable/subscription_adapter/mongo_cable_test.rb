@@ -12,7 +12,9 @@ class ActionCable::SubscriptionAdapter::MongoCableTest < ActionCable::TestCase
   WAIT_WHEN_NOT_EXPECTING_EVENT = 0.2
 
   setup do
-    server = ActionCable::Server::Base.new
+    # Use a dedicated Configuration: ActionCable::Server::Base.new without
+    # one shares (and would mutate) the global ActionCable.server config.
+    server = ActionCable::Server::Base.new(config: ActionCable::Server::Configuration.new)
     server.config.cable = cable_config.with_indifferent_access
     server.config.logger = Logger.new(StringIO.new).tap do |l|
       l.level = Logger::UNKNOWN
@@ -29,6 +31,12 @@ class ActionCable::SubscriptionAdapter::MongoCableTest < ActionCable::TestCase
 
   teardown do
     [@rx_adapter, @tx_adapter].uniq.compact.each(&:shutdown)
+  end
+
+  test "listener uses the polling interval from the server's cable config" do
+    assert_equal 0.01, @rx_adapter.send(:listener).polling_interval
+    # The app-level config (test/dummy/config/cable.yml) is not used.
+    assert_equal 0.1, MongoCable.polling_interval
   end
 
   test "subscribe_and_unsubscribe" do

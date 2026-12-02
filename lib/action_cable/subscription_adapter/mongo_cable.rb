@@ -30,17 +30,23 @@ module ActionCable
       private
         def listener
           @listener || @server.mutex.synchronize do
-            @listener ||= Listener.new(@server.event_loop)
+            @listener ||= Listener.new(
+              @server.event_loop,
+              polling_interval: ::MongoCable.polling_interval(@server.config.cable)
+            )
           end
         end
 
         class Listener < ::ActionCable::SubscriptionAdapter::SubscriberMap
           Stop = Class.new(Exception)
 
-          def initialize(event_loop)
+          attr_reader :polling_interval
+
+          def initialize(event_loop, polling_interval: ::MongoCable.polling_interval)
             super()
 
             @event_loop = event_loop
+            @polling_interval = polling_interval.to_f
 
             # Critical section begins with 0 permits. It can be understood as
             # being "normally held" by the listener thread. It is released
@@ -64,7 +70,7 @@ module ActionCable
                 instance.complete! if instance
               end
 
-              interruptible { sleep ::MongoCable.polling_interval }
+              interruptible { sleep polling_interval }
             end
           rescue Stop
           ensure

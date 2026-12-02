@@ -52,7 +52,7 @@ You won't have multiple databases, so mongoid.yml doesn't need to have default a
 
 ## Configuration
 
-All configuration is managed via the `config/cable.yml` file. By default, it'll be configured like this:
+All configuration is managed via the `config/cable.yml` file (or `config.action_cable.cable`, which takes precedence). Durations accept `N.unit` (seconds/minutes/hours/days/weeks), `N unit`, or a plain number of seconds. By default, it'll be configured like this:
 
 ```yaml
 development:
