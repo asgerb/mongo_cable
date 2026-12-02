@@ -3,9 +3,8 @@ PATH
   specs:
     mongo_cable (0.1.0)
       actioncable (>= 7.2)
-      activejob (>= 7.2)
       concurrent-ruby (>= 1.0)
-      mongoid (>= 7.0)
+      mongoid (>= 8.1.6)
       railties (>= 7.2)
 
 GEM
@@ -163,6 +162,7 @@ PLATFORMS
   x86_64-linux-musl
 
 DEPENDENCIES
+  activejob
   mongo_cable!
   puma
 
