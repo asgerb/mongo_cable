@@ -3,13 +3,11 @@ require "concurrent"
 
 require "active_support/core_ext/hash/indifferent_access"
 require "pathname"
-require "config_stubs"
 
 class ActionCable::SubscriptionAdapter::MongoCableTest < ActionCable::TestCase
-  include ConfigStubs
-
   WAIT_WHEN_EXPECTING_EVENT = 1
   WAIT_WHEN_NOT_EXPECTING_EVENT = 0.2
+  WAIT_FOR_LISTENER_STARTUP = 0.25
 
   setup do
     server = ActionCable::Server::Base.new
@@ -18,17 +16,15 @@ class ActionCable::SubscriptionAdapter::MongoCableTest < ActionCable::TestCase
       l.level = Logger::UNKNOWN
     end
 
-    adapter_klass = server.config.pubsub_adapter
+    delete_messages
 
-    @rx_adapter = adapter_klass.new(server)
-    @tx_adapter = adapter_klass.new(server)
-
-    @tx_adapter.shutdown
-    @tx_adapter = @rx_adapter
+    # One adapter both sends and receives.
+    @rx_adapter = @tx_adapter = server.config.pubsub_adapter.new(server)
   end
 
   teardown do
-    [@rx_adapter, @tx_adapter].uniq.compact.each(&:shutdown)
+    @rx_adapter&.shutdown
+    delete_messages
   end
 
   test "subscribe_and_unsubscribe" do
@@ -118,18 +114,6 @@ class ActionCable::SubscriptionAdapter::MongoCableTest < ActionCable::TestCase
     end
   end
 
-  # test "does not raise error when polling with no Active Record logger" do
-  #   with_active_record_logger(nil) do
-  #     assert_nothing_raised do
-  #       subscribe_as_queue("channel") do |queue|
-  #         @tx_adapter.broadcast("channel", "hello world")
-
-  #         assert_equal "hello world", next_message_in_queue(queue)
-  #       end
-  #     end
-  #   end
-  # end
-
   test "does not send old messages" do
     @tx_adapter.broadcast("channel", "channel1")
     @tx_adapter.broadcast("channel", "channel2")
@@ -170,8 +154,13 @@ class ActionCable::SubscriptionAdapter::MongoCableTest < ActionCable::TestCase
       subscribed = Concurrent::Event.new
       adapter.subscribe(channel, callback, proc { subscribed.set })
       subscribed.wait(WAIT_WHEN_EXPECTING_EVENT)
-      sleep WAIT_WHEN_EXPECTING_EVENT
       assert_predicate subscribed, :set?
+
+      # The first subscribe starts the adapter's listener thread, which only
+      # reads its starting cursor (the newest message id) on its first poll.
+      # A broadcast made before that poll can land below the cursor and be
+      # skipped, so give a freshly started listener time to take its cursor.
+      sleep WAIT_FOR_LISTENER_STARTUP if (@started_adapters ||= Set.new).add?(adapter)
 
       yield queue
 
@@ -181,13 +170,9 @@ class ActionCable::SubscriptionAdapter::MongoCableTest < ActionCable::TestCase
       adapter.unsubscribe(channel, callback) if subscribed.set?
     end
 
-    # def with_active_record_logger(logger)
-    #   old_logger = ActiveRecord::Base.logger
-    #   ActiveRecord::Base.logger = logger
-    #   yield
-    # ensure
-    #   ActiveRecord::Base.logger = old_logger
-    # end
+    def delete_messages
+      MongoCable::Message.delete_all
+    end
 
     def next_message_in_queue(queue)
       Timeout.timeout(5, nil, "Failed to get next item in queue") { queue.pop }
