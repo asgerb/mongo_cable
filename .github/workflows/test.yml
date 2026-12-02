@@ -7,18 +7,51 @@ on:
 
 jobs:
   test:
+    name: Ruby ${{ matrix.ruby }} / MongoDB ${{ matrix.mongodb }} / ${{ matrix.gemfile }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Gemfile uses the committed Gemfile.lock (Rails 8.0, Mongoid 9.0).
+        ruby: ["3.2", "3.3", "3.4"]
+        mongodb: ["6.0", "7.0", "8.0"]
+        gemfile: ["Gemfile"]
+        include:
+          # Oldest supported Rails with the oldest Mongoid series that allows it.
+          - ruby: "3.1"
+            mongodb: "6.0"
+            gemfile: gemfiles/rails_7_2.gemfile
+          - ruby: "3.4"
+            mongodb: "8.0"
+            gemfile: gemfiles/rails_7_2.gemfile
+          # Newest Rails and Mongoid.
+          - ruby: "3.4"
+            mongodb: "8.0"
+            gemfile: gemfiles/rails_8_1.gemfile
+          - ruby: "4.0"
+            mongodb: "8.0"
+            gemfile: gemfiles/rails_8_1.gemfile
+    env:
+      BUNDLE_GEMFILE: ${{ github.workspace }}/${{ matrix.gemfile }}
     services:
       mongodb:
-        image: mongo
+        image: mongo:${{ matrix.mongodb }}
         ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@v6
       - uses: ruby/setup-ruby@v1
-      - name: Install dependencies
-        run: bundle install
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
       - name: Setup db
         working-directory: test/dummy
+        env:
+          RAILS_ENV: test
         run: bin/rails db:mongoid:create_indexes
       - name: Run tests
         run: bin/test
