@@ -30,7 +30,11 @@ module ActionCable
       private
         def listener
           @listener || @server.mutex.synchronize do
-            @listener ||= Listener.new(@server.event_loop, @server.logger)
+            @listener ||= Listener.new(
+              @server.event_loop,
+              @server.logger,
+              polling_interval: ::MongoCable.polling_interval(@server.config.cable)
+            )
           end
         end
 
@@ -41,11 +45,14 @@ module ActionCable
           # consecutive polling failures.
           MAX_RETRY_DELAY = 5
 
-          def initialize(event_loop, logger = nil)
+          attr_reader :polling_interval
+
+          def initialize(event_loop, logger = nil, polling_interval: ::MongoCable.polling_interval)
             super()
 
             @event_loop = event_loop
             @logger = logger
+            @polling_interval = polling_interval.to_f
 
             # Critical section begins with 0 permits. It can be understood as
             # being "normally held" by the listener thread. It is released
@@ -81,7 +88,7 @@ module ActionCable
                 instance.complete! if instance
               end
 
-              delay = failures.zero? ? ::MongoCable.polling_interval : retry_delay(failures)
+              delay = failures.zero? ? polling_interval : retry_delay(failures)
               interruptible { sleep delay }
             end
           rescue Stop
@@ -172,7 +179,7 @@ module ActionCable
             end
 
             def retry_delay(failures)
-              base = [ ::MongoCable.polling_interval.to_f, 0.1 ].max
+              base = [ polling_interval, 0.1 ].max
               [ base * (2**[ failures, 10 ].min), MAX_RETRY_DELAY ].min
             end
 

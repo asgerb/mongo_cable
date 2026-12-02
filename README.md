@@ -54,7 +54,7 @@ Running Mongo Cable in a separate database is recommended, but it's also possibl
 
 ## Configuration
 
-All configuration is managed via the `config/cable.yml` file. The install task generates the following:
+All configuration is managed via the `config/cable.yml` file (or `config.action_cable.cable`, which takes precedence). Durations accept `N.unit` (seconds/minutes/hours/days/weeks), `N unit`, or a plain number of seconds. The install task generates the following:
 
 ```yaml
 development:
